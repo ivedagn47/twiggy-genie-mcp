@@ -16,7 +16,9 @@ services:
       retries: 15
 
   backend:
-    build: ./backend
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
     depends_on:
       db: { condition: service_healthy }
     ports: ["8000:8000"]
@@ -24,7 +26,6 @@ services:
     # Variables set in the environment override it.
     volumes:
       - ./backend/.env:/app/.env:ro
-      - ./data:/data:ro
     environment:
       DATABASE_URL: postgresql+psycopg://twiggy:twiggy@db:5432/twiggy
       # Passed through only when set in your shell, e.g. to run evals on another model:

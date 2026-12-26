@@ -1,0 +1,32 @@
+# The hidden-test flow against the deployed backend: eval token, MCP connect, tools, one order.
+# Run by hand after a deploy (Actions tab). Set the repository variable BACKEND_URL first,
+# e.g. https://twiggy-genie-mcp.onrender.com. A sleeping free service takes about a minute to wake.
+name: Live smoke test (manual)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.14.0"
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      - run: uv sync --frozen
+      - name: Smoke test the live backend
+        env:
+          API: ${{ vars.BACKEND_URL }}
+        run: |
+          test -n "$API" || { echo "Set the BACKEND_URL repository variable"; exit 1; }
+          for i in $(seq 18); do curl -fs "$API/health" > /dev/null && break; sleep 10; done
+          uv run python ../evals/smoke.py --api "$API"

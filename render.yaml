@@ -1,0 +1,33 @@
+# Render Blueprint for the backend (FastAPI + /mcp + Genie). Frontend is on Vercel, database on Neon.
+# Deploys are triggered only by GitHub Actions (deploy hook) after CI passes on main.
+services:
+  - type: web
+    name: twiggy-genie-mcp
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    autoDeployTrigger: 'off'
+    envVars:
+      # Genie reaches its own /mcp at http://127.0.0.1:8000/mcp, so the app listens on 8000.
+      - key: PORT
+        value: "8000"
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: ENABLE_EVAL_TOKEN
+        value: "true"
+      - key: LLM_BASE_URL
+        value: https://openrouter.ai/api/v1
+      - key: LLM_MODEL
+        value: nvidia/nemotron-3.5-lightning:free
+      # Set these in the Render dashboard; they are never committed.
+      - key: DATABASE_URL        # Neon: postgresql+psycopg://USER:PASSWORD@HOST/DB?sslmode=require
+        sync: false
+      - key: LLM_API_KEY
+        sync: false
+      - key: MCP_ALLOWED_HOSTS   # JSON list: the Render host plus 127.0.0.1:* for Genie's own calls
+        sync: false
+      - key: CORS_ORIGINS        # JSON list with the Vercel URL, e.g. ["https://twiggy-genie.vercel.app"]
+        sync: false

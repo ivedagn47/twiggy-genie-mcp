@@ -88,5 +88,12 @@ async def domain_error(_: Request, e: DomainError) -> JSONResponse:
     )
 
 
+@app.get("/health", include_in_schema=False)
+async def health() -> dict:
+    """Liveness for Render's health check and the uptime pinger. It doesn't touch the database,
+    so pings keep the web service awake without keeping Neon's compute running."""
+    return {"status": "ok"}
+
+
 # Mounted last at the root, so FastAPI routes match first and the MCP endpoint is exactly /mcp.
 app.mount("/", RequireUser(mcp_app))

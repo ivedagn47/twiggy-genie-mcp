@@ -192,3 +192,8 @@ async def test_update_profile(client):
         await client.patch("/api/auth/me", json={"city": "Atlantis"}, headers=h)
     ).status_code == 422
     assert (await client.patch("/api/auth/me", json={"budget": 900})).status_code == 401
+
+
+async def test_health_is_open_and_cheap(client):
+    r = await client.get("/health")  # no auth, no database: Render's health check and the pinger
+    assert r.status_code == 200 and r.json() == {"status": "ok"}

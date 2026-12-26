@@ -117,6 +117,24 @@ An action whose `confirmation_id` doesn't match the paused preview is treated as
 
 Model choice is still open: Genie runs on `gemini-3.8-flash` (see Tests for its current state). The plan is to compare free OpenRouter models with the eval script and record here which one is used and why.
 
+## Feature status
+
+Checked against the brief, as of 2026-12-26.
+
+| Requirement | Status | Notes |
+|---|---|---|
+| M1. Auth and profile | Done | Sign-up, login, logout, profile (address, diet, allergens, budget). Carts and orders belong to one user. |
+| M2. Commerce API | Done | Search filters (cuisine, veg, price, rating, ETA), menus, cart, preview and place, order lifecycle from a simulator, closed restaurants refused. |
+| M3. MCP server | Done | The 8 required tools plus `update_cart_item` and `clear_cart`, typed schemas, bearer auth per user, `place_order` needs a valid confirmation id. Checked with MCP Inspector. |
+| M4. Genie agent | Done, with limits | Multi-turn edits, one clarifying question, cart preview before "yes". The free model is sometimes slow or silent, so a few turns fail. |
+| M5. Guardrails | Done | Allergen, diet and budget checks in code, the ₹2,000 second confirmation, and restaurant text treated as data. The eval runs found no violation. |
+| M6. Evals | Partial | The harness, checks, judge and report are built. The run is not finished: 25 intents end to end is not reached yet, and the other two candidate models have not been run. |
+| G1. Streaming and tool trace | Partial | Status lines and typed replies stream. Tool calls show as plain steps, not a raw trace. A display bug can hide replies in the chat. |
+| G2. Preference memory | Not built | |
+| G3. Live tracking in chat | Not built | The order status is available through `track_order`. The chat doesn't push updates yet. |
+| Bonus: voice, Hinglish, group orders, suggestions by time or weather | Not built | |
+| Deployment | Set up, not yet verified | Render, Vercel, Neon and CI are configured. The live backend still needs its URL and keys checked before the hidden-test flow can run against it. |
+
 ## Tests
 
 ```bash

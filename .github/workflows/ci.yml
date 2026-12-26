@@ -1,0 +1,116 @@
+# Checks every pull request and every push to main; deploys only from main, only when all checks pass.
+# Render and Vercel have auto-deploy turned off: this workflow calls their deploy hooks.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: Backend (lint, migrations, tests, MCP smoke)
+    runs-on: ubuntu-latest
+    # A throwaway Postgres for this job: CI never touches Neon.
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: twiggy
+          POSTGRES_PASSWORD: twiggy
+          POSTGRES_DB: twiggy
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U twiggy"
+          --health-interval 2s
+          --health-retries 15
+    env:
+      DATABASE_URL: postgresql+psycopg://twiggy:twiggy@localhost:5432/twiggy
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.14.0"
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      - run: uv sync --frozen
+
+      - name: Lint and format
+        run: uv run ruff check . ../evals && uv run ruff format --check . ../evals
+
+      - name: Migration round-trip (upgrade, downgrade to base, upgrade)
+        run: |
+          uv run alembic upgrade head
+          uv run alembic downgrade base
+          uv run alembic upgrade head
+
+      - name: Backend tests
+        run: uv run pytest -q
+
+      - name: Eval checker tests
+        run: uv run pytest -q ../evals/tests
+
+      # The hidden-test flow without an LLM: eval token, MCP connect, tools, one order.
+      - name: MCP smoke test
+        run: |
+          uv run python -m app.db.seed
+          uv run uvicorn app.main:app --port 8000 > "$RUNNER_TEMP/uvicorn.log" 2>&1 &
+          for i in $(seq 60); do curl -fs localhost:8000/health > /dev/null && break; sleep 1; done
+          uv run python ../evals/smoke.py --api http://localhost:8000
+
+      - name: Backend log (on failure)
+        if: failure()
+        run: cat "$RUNNER_TEMP/uvicorn.log" || true
+
+  frontend:
+    name: Frontend (lint, typecheck, unit tests)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+
+  deploy:
+    name: Deploy (Render, then Vercel)
+    needs: [backend, frontend]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    steps:
+      # The hook URLs are secrets: never echo them.
+      - name: Deploy backend (Render deploy hook)
+        env:
+          HOOK: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+        run: |
+          test -n "$HOOK" || { echo "RENDER_DEPLOY_HOOK_URL secret is not set"; exit 1; }
+          curl -fsS -X POST "$HOOK" -o /dev/null
+          echo "Render deploy started"
+      - name: Deploy frontend (Vercel deploy hook)
+        env:
+          HOOK: ${{ secrets.VERCEL_DEPLOY_HOOK_URL }}
+        run: |
+          test -n "$HOOK" || { echo "VERCEL_DEPLOY_HOOK_URL secret is not set"; exit 1; }
+          curl -fsS -X POST "$HOOK" -o /dev/null
+          echo "Vercel deploy started"

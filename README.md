@@ -120,12 +120,54 @@ Model choice is still open: Genie runs on `gemini-3.8-flash` (see Tests for its 
 ## Tests
 
 ```bash
-cd backend && uv run pytest          # 76 tests; Genie's use a scripted fake LLM
-cd frontend && npm test              # reducer, SSE parser, tool trace, safe markdown (Vitest)
+cd backend && uv run pytest          # 89 tests; Genie's use a scripted fake LLM
+cd backend && uv run python ../evals/smoke.py   # MCP smoke test against a running backend (no LLM)
+cd frontend && npm test              # reducer, SSE parser, steps line, safe markdown (Vitest)
 cd frontend && npm run e2e           # Playwright: sign up, preview, edit, confirm, using the real LLM
 ```
 
 The E2E test starts the backend and `next dev` itself (or reuses ones already running on ports 8000 and 3000). Postgres must be running, and `backend/.env` must hold a working LLM key. It creates a new user and places a real order in the local database.
+
+## Deployment
+
+| Piece | Host (free tier) | Config in the repo |
+|---|---|---|
+| Frontend | Vercel, project root `frontend/` | [`frontend/vercel.json`](frontend/vercel.json): git deploys off |
+| Backend (API, `/mcp`, Genie) | Render web service, Docker | [`render.yaml`](render.yaml), [`backend/Dockerfile`](backend/Dockerfile) |
+| Database | Neon Postgres | `DATABASE_URL` on Render only |
+| Keep-awake | UptimeRobot, `GET /health` every 5 min | none |
+
+The browser only talks to Vercel. Next.js forwards `/api/*` to `BACKEND_URL` (Render), so cookies stay same-origin and no CORS is needed. MCP clients and the hidden tests connect to Render directly at `https://<render-host>/mcp`. Every backend start runs `alembic upgrade head` and the idempotent seed before it serves, so each deploy migrates first. The image carries the dataset (`data/`), and it is built from the repo root.
+
+**CI/CD** ([`.github/workflows/`](.github/workflows/)):
+- `ci.yml` runs on every pull request and every push to `main`:
+  - backend: ruff, the migration round-trip (upgrade → downgrade base → upgrade), pytest, the eval checker tests, and the MCP smoke test ([`evals/smoke.py`](evals/smoke.py): eval token, MCP connect, tool schemas, guardrails, one order, track), against a throwaway Postgres in the job, never Neon
+  - frontend: lint, typecheck, Vitest
+  - on `main` only, when both pass, it calls the Render and then the Vercel deploy hook. Neither host deploys on push by itself.
+- `llm-eval.yml` (manual, Actions tab): runs `evals/run.py` with the live LLM on the intents you pick, in the job, and attaches the results.
+- `live-smoke.yml` (manual): runs the smoke test against the deployed backend (`BACKEND_URL` variable).
+
+**One-time setup** (in this order):
+1. GitHub: rename the repo to `twiggy-genie-mcp` and make it public.
+2. Neon: create a project in a region near Render's (`render.yaml` uses Singapore). Copy the connection string and change its scheme to `postgresql+psycopg://`, keeping `?sslmode=require`.
+3. Render: New → Blueprint → this repo. It reads `render.yaml`. Fill in the values it asks for:
+   - `DATABASE_URL`: the Neon string from step 2.
+   - `LLM_API_KEY`: your OpenRouter key.
+   - `MCP_ALLOWED_HOSTS`: a JSON list. It replaces the default list, so keep Genie's own entry: `["<service>.onrender.com", "127.0.0.1:*", "localhost:*"]`.
+   - `CORS_ORIGINS`: `["https://<project>.vercel.app"]`.
+   Then copy Settings → Deploy Hook.
+4. Vercel: import the repo with Root Directory `frontend` and set the `BACKEND_URL=https://<service>.onrender.com` environment variable. Then create a deploy hook for `main` (Settings → Git → Deploy Hooks).
+5. GitHub → Settings → Secrets and variables → Actions:
+   - secrets: `RENDER_DEPLOY_HOOK_URL`, `VERCEL_DEPLOY_HOOK_URL`, `LLM_API_KEY`, and optionally `EVAL_JUDGE_API_KEY`
+   - variables: `BACKEND_URL`, and optionally `EVAL_JUDGE_BASE_URL` and `EVAL_JUDGE_MODEL`
+   Optionally protect `main` so the CI checks must pass before a merge.
+6. UptimeRobot: add an HTTP monitor for `https://<service>.onrender.com/health` every 5 minutes. Render spins a free service down after 15 minutes without traffic, and waking it takes about a minute.
+7. Check it: run **Live smoke test** from the Actions tab. Then connect MCP Inspector to `https://<service>.onrender.com/mcp` with a token from `POST /api/eval/token`, and place one order from the web app.
+
+**Known limits:**
+- Vercel cuts proxied requests at 120 s. Genie turns usually take 30–60 s, but a slow free-model turn (the slowest so far took 139 s) can be cut mid-reply.
+- Render may restart a free service at any time, and it allows 750 instance hours a month, enough for one always-on service.
+- Neon's free compute sleeps after 5 minutes idle. `/health` doesn't touch the database, so pings don't keep it awake, and the first query after a pause is slower.
 
 ## Evals
 

@@ -1,0 +1,81 @@
+# Live-LLM eval, run by hand from the Actions tab (it spends free OpenRouter requests).
+# Starts the backend against a throwaway Postgres in the job, never against Neon or production.
+name: LLM eval (manual)
+
+on:
+  workflow_dispatch:
+    inputs:
+      ids:
+        description: "Intent ids, e.g. 3,4,6 or 1-13"
+        default: "3,4,6"
+      repeats:
+        description: "Repeats per intent"
+        default: "1"
+      min_remaining:
+        description: "Stop when fewer free OpenRouter requests than this are left"
+        default: "10"
+
+permissions:
+  contents: read
+
+jobs:
+  eval:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: twiggy
+          POSTGRES_PASSWORD: twiggy
+          POSTGRES_DB: twiggy
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U twiggy"
+          --health-interval 2s
+          --health-retries 15
+    env:
+      DATABASE_URL: postgresql+psycopg://twiggy:twiggy@localhost:5432/twiggy
+      LLM_BASE_URL: ${{ vars.LLM_BASE_URL || 'https://openrouter.ai/api/v1' }}
+      LLM_MODEL: ${{ vars.LLM_MODEL || 'nvidia/nemotron-3.5-lightning:free' }}
+      LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+      # Optional judge; without EVAL_JUDGE_MODEL the run reports deterministic checks only.
+      EVAL_JUDGE_BASE_URL: ${{ vars.EVAL_JUDGE_BASE_URL || 'https://openrouter.ai/api/v1' }}
+      EVAL_JUDGE_MODEL: ${{ vars.EVAL_JUDGE_MODEL }}
+      EVAL_JUDGE_API_KEY: ${{ secrets.EVAL_JUDGE_API_KEY }}
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.14.0"
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      - run: uv sync --frozen
+      - name: Start the backend
+        run: |
+          test -n "$LLM_API_KEY" || { echo "LLM_API_KEY secret is not set"; exit 1; }
+          uv run alembic upgrade head
+          uv run python -m app.db.seed
+          uv run uvicorn app.main:app --port 8000 > "$RUNNER_TEMP/uvicorn.log" 2>&1 &
+          for i in $(seq 60); do curl -fs localhost:8000/health > /dev/null && break; sleep 1; done
+      - name: Run the eval
+        env:
+          IDS: ${{ inputs.ids }}
+          REPEATS: ${{ inputs.repeats }}
+          MIN_REMAINING: ${{ inputs.min_remaining }}
+        run: >-
+          uv run python ../evals/run.py
+          --ids "$IDS" --repeats "$REPEATS" --min-remaining "$MIN_REMAINING"
+      - name: Report
+        if: always()
+        run: uv run python ../evals/report.py "$(ls -t ../evals/results/*.json | head -1)" >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: eval-results
+          path: evals/results/*.json
+      - name: Backend log (on failure)
+        if: failure()
+        run: cat "$RUNNER_TEMP/uvicorn.log" || true

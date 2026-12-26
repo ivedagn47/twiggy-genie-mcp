@@ -56,6 +56,25 @@ Rules shown by the arrows: the web UI holds no keys or business rules. Genie rea
 - **One SSE stream** from FastAPI with typed events (`text`, `tool_call`, `tool_result`, `cart_updated`) drives the chat, the tool trace and the cart panel. Live order tracking reuses the same mechanism.
 - **Shared types:** the frontend's TypeScript types are generated from FastAPI's OpenAPI schema with `openapi-typescript`.
 
+### Trade-offs
+
+Each choice below was made on purpose. The cost is what we accepted in return.
+
+| Choice | Gains | Costs |
+|---|---|---|
+| Agent in Python (LangGraph inside FastAPI), not in Next.js | LLM keys stay on the server. The eval script runs the same agent without a browser. | Two runtimes to deploy. Chat streams through Vercel's proxy, which cuts requests at 120 s. |
+| Fixed graph routes for ordering steps, with the LLM only reading intent and calling read and cart tools | Pauses for "yes" and the ₹2,000 second confirmation can't be skipped by a model reply. Behaviour is testable with a scripted fake LLM. | More code than a single tool loop. Each new kind of request needs a route. |
+| Guardrails in service code under MCP, not in the prompt | Any MCP client gets the same rules. The eval checker uses dataset ground truth, so a guardrail bug can't hide behind itself. | Some rules exist in two places: the service code and the UI's labels. |
+| Confirmation id stored in Postgres, bound to a SHA-256 of the cart, used once | `place_order` can't run on a stale or reused preview. A cart edit forces a new preview. | A user who changes the cart after a preview has to confirm again. |
+| Order status derived from `placed_at` and the clock, with no background worker | Nothing to run or keep alive. Works the same on any number of instances. | Status only changes when someone reads the order. Live push (G3) would need a separate channel. |
+| Stateless MCP (`stateless_http=True`) | No server-side MCP session to lose on a restart, and no sticky routing. | Each call re-checks the token. Clients can't resume a session. |
+| Opaque bearer tokens in the database, not JWTs | A token can be revoked at once. | One database lookup per request. |
+| Next.js rewrites `/api/*` to the backend, so the browser sees one origin | The login cookie is first-party, and CORS isn't needed for the web app. | Proxy limit on long turns (see above). |
+| Free LLM model (OpenRouter) | No cost for the evals or the demo. | Slow turns (30–140 s), rate limits, and occasional empty replies. Eval numbers vary from run to run. |
+| Profile budget is advisory (a warning), not a hard limit | A request such as "10 portions" still goes through. The ₹2,000 rule asks again. | A user can exceed their budget after a warning. |
+| Neon serverless Postgres | No database server to run, and branches for testing. | The free plan suspends idle compute and drops connections, so the pool has to check each connection before use. |
+| Restaurant descriptions kept out of MCP output, and injected sentences removed | Injection attempts can't reach the model or the MCP client. | Real text in a description can be lost when a sentence is removed. |
+
 ## Auth
 
 - Passwords are hashed with pwdlib (Argon2). Hashing runs in a worker thread so it doesn't block the event loop.

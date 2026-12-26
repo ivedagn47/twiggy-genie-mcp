@@ -42,9 +42,13 @@ async def lifespan(app: FastAPI):
         .set(drivername="postgresql")
         .render_as_string(hide_password=False)
     )
+    # Neon drops idle connections when its compute scales to zero. Check each connection before
+    # handing it out (like pool_pre_ping), and close idle ones well before Neon would.
     pool = AsyncConnectionPool(
         conninfo,
         open=False,
+        check=AsyncConnectionPool.check_connection,
+        max_idle=60,
         kwargs={"autocommit": True, "prepare_threshold": 0, "row_factory": dict_row},
     )
     await pool.open()

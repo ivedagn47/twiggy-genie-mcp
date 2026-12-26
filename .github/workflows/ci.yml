@@ -68,6 +68,10 @@ jobs:
           for i in $(seq 60); do curl -fs localhost:8000/health > /dev/null && break; sleep 1; done
           uv run python ../evals/smoke.py --api http://localhost:8000
 
+      - name: Stop the backend
+        if: always()
+        run: pkill -f "uvicorn app.main:app" || true
+
       - name: Backend log (on failure)
         if: failure()
         run: cat "$RUNNER_TEMP/uvicorn.log" || true

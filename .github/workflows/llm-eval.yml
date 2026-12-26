@@ -76,6 +76,9 @@ jobs:
         with:
           name: eval-results
           path: evals/results/*.json
+      - name: Stop the backend
+        if: always()
+        run: pkill -f "uvicorn app.main:app" || true
       - name: Backend log (on failure)
         if: failure()
         run: cat "$RUNNER_TEMP/uvicorn.log" || true
